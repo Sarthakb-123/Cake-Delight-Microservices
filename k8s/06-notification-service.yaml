@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: cake-delight
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+    spec:
+      containers:
+        - name: notification-service
+          image: cake-delight/notification-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5004
+          env:
+            - name: PORT
+              value: "5004"
+            - name: MONGO_URI
+              value: mongodb://mongo:27017/notification_db
+            - name: RABBITMQ_URL
+              value: amqp://rabbitmq:5672
+            - name: ORDER_EVENTS_EXCHANGE
+              value: order_events
+            - name: ORDER_COMPLETED_ROUTING_KEY
+              value: order.completed
+            - name: ORDER_STATUS_CHANGED_ROUTING_KEY
+              value: order.status.changed
+            - name: NOTIFICATION_QUEUE
+              value: notification.order_completed
+            # Optional email/SMS credentials, read from the Secret in
+            # 09-notification-secrets.yaml. `optional: true` means the pod
+            # still starts fine if the secret/key is missing — the service
+            # just falls back to logging a mock notification.
+            - name: SMTP_HOST
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: SMTP_HOST, optional: true } }
+            - name: SMTP_PORT
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: SMTP_PORT, optional: true } }
+            - name: SMTP_USER
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: SMTP_USER, optional: true } }
+            - name: SMTP_PASS
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: SMTP_PASS, optional: true } }
+            - name: SMTP_FROM
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: SMTP_FROM, optional: true } }
+            - name: NOTIFY_EMAIL_TO
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: NOTIFY_EMAIL_TO, optional: true } }
+            - name: TWILIO_ACCOUNT_SID
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: TWILIO_ACCOUNT_SID, optional: true } }
+            - name: TWILIO_AUTH_TOKEN
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: TWILIO_AUTH_TOKEN, optional: true } }
+            - name: TWILIO_FROM_NUMBER
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: TWILIO_FROM_NUMBER, optional: true } }
+            - name: NOTIFY_SMS_TO
+              valueFrom: { secretKeyRef: { name: notification-secrets, key: NOTIFY_SMS_TO, optional: true } }
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5004
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5004
+            initialDelaySeconds: 10
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: cake-delight
+spec:
+  selector:
+    app: notification-service
+  ports:
+    - port: 5004
+      targetPort: 5004

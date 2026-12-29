@@ -1,0 +1,155 @@
+version: "3.9"
+
+services:
+  # ---------- Infrastructure ----------
+  mongo:
+    image: mongo:7
+    container_name: cake-delight-mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - cake-delight-net
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: cake-delight-rabbitmq
+    ports:
+      - "5672:5672"   # AMQP
+      - "15672:15672" # Management UI (guest/guest)
+    networks:
+      - cake-delight-net
+
+  # ---------- Microservices ----------
+  user-service:
+    build: ./services/user-service
+    container_name: user-service
+    environment:
+      PORT: 5005
+      MONGO_URI: mongodb://mongo:27017/user_db
+      JWT_SECRET: ${JWT_SECRET:-cake-delight-demo-secret-change-me}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
+    ports:
+      - "5005:5005"
+    depends_on:
+      - mongo
+    networks:
+      - cake-delight-net
+
+  catalog-service:
+    build: ./services/catalog-service
+    container_name: catalog-service
+    environment:
+      PORT: 5001
+      MONGO_URI: mongodb://mongo:27017/catalog_db
+    ports:
+      - "5001:5001"
+    depends_on:
+      - mongo
+    networks:
+      - cake-delight-net
+
+  order-service:
+    build: ./services/order-service
+    container_name: order-service
+    environment:
+      PORT: 5002
+      MONGO_URI: mongodb://mongo:27017/order_db
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      ORDER_EVENTS_EXCHANGE: order_events
+      ORDER_COMPLETED_ROUTING_KEY: order.completed
+      ORDER_STATUS_CHANGED_ROUTING_KEY: order.status.changed
+    ports:
+      - "5002:5002"
+    depends_on:
+      - mongo
+      - rabbitmq
+    networks:
+      - cake-delight-net
+
+  rating-service:
+    build: ./services/rating-service
+    container_name: rating-service
+    environment:
+      PORT: 5003
+      MONGO_URI: mongodb://mongo:27017/rating_db
+      ORDER_SERVICE_URL: http://order-service:5002
+    ports:
+      - "5003:5003"
+    depends_on:
+      - mongo
+    networks:
+      - cake-delight-net
+
+  notification-service:
+    build: ./services/notification-service
+    container_name: notification-service
+    environment:
+      PORT: 5004
+      MONGO_URI: mongodb://mongo:27017/notification_db
+      RABBITMQ_URL: amqp://rabbitmq:5672
+      ORDER_EVENTS_EXCHANGE: order_events
+      ORDER_COMPLETED_ROUTING_KEY: order.completed
+      ORDER_STATUS_CHANGED_ROUTING_KEY: order.status.changed
+      NOTIFICATION_QUEUE: notification.order_completed
+      # Pulled from a root .env file (see .env.example). Left blank/unset,
+      # the service logs mock email/SMS instead of failing.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      NOTIFY_EMAIL_TO: ${NOTIFY_EMAIL_TO:-demo@cakedelight.local}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_FROM_NUMBER: ${TWILIO_FROM_NUMBER:-}
+      NOTIFY_SMS_TO: ${NOTIFY_SMS_TO:-+10000000000}
+    ports:
+      - "5004:5004"
+    depends_on:
+      - mongo
+      - rabbitmq
+    networks:
+      - cake-delight-net
+
+  # ---------- Gateway ----------
+  api-gateway:
+    build: ./api-gateway
+    container_name: api-gateway
+    environment:
+      PORT: 5000
+      JWT_SECRET: ${JWT_SECRET:-cake-delight-demo-secret-change-me}
+      USER_SERVICE_URL: http://user-service:5005
+      CATALOG_SERVICE_URL: http://catalog-service:5001
+      ORDER_SERVICE_URL: http://order-service:5002
+      RATING_SERVICE_URL: http://rating-service:5003
+      NOTIFICATION_SERVICE_URL: http://notification-service:5004
+    ports:
+      - "5000:5000"
+    depends_on:
+      - user-service
+      - catalog-service
+      - order-service
+      - rating-service
+      - notification-service
+    networks:
+      - cake-delight-net
+
+  # ---------- Frontend ----------
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - cake-delight-net
+
+networks:
+  cake-delight-net:
+    driver: bridge
+
+volumes:
+  mongo_data:
